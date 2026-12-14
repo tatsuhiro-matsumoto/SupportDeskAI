@@ -141,3 +141,28 @@ def highlight_tokens(text: str) -> str:
         color = label_color.get(m.group(1), "#eee")
         return f'<span style="background:{color};padding:0 2px;border-radius:3px;font-weight:600">{m.group(0)}</span>'
     return TOKEN_RE.sub(repl, out).replace("\n", "<br>")
+
+
+PLACEHOLDER_LINE = re.compile(r"[［\[](?:会社名|担当者名|担当者|氏名|署名|部署名|電話番号|メールアドレス)[］\]]")
+
+
+def clean_reply(text: str, signature: str) -> str:
+    """回答文の後始末：区切り線・見出し記号・仮の記号の行を消し、署名を付ける。"""
+    lines = []
+    for line in (text or "").splitlines():
+        s = line.strip()
+        if re.fullmatch(r"[-‐ー―=＊*_]{3,}", s):
+            continue
+        s_line = re.sub(r"^\s*#+\s*", "", line).replace("**", "")
+        if PLACEHOLDER_LINE.search(s_line):
+            rest = PLACEHOLDER_LINE.sub("", s_line)
+            rest = re.sub(r"テクニカルサポート|サポート|担当|[\s　、。：:]", "", rest)
+            if len(rest) <= 8:          # 署名だけの行は消す
+                continue
+            s_line = re.sub(r"[［\[](?:担当者名|担当者|署名)[］\]]", signature or "担当", s_line)
+            s_line = PLACEHOLDER_LINE.sub("", s_line)
+        if signature and s_line.strip() == signature.strip():
+            continue
+        lines.append(s_line)
+    body = "\n".join(lines).strip()
+    return f"{body}\n\n――――――――――\n{signature}" if signature else body

@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import html
 import os
 import re
 import time
@@ -14,6 +15,7 @@ import yaml
 from dotenv import load_dotenv
 
 import pii
+import prompts
 from nai_client import CallResult, NAIClient
 from samples import SAMPLES
 
@@ -193,99 +195,139 @@ with tab2:
             st.rerun()
     st.text_area("問い合わせ", key="inq_text", height=120)
     run = st.button("▶ 実行", type="primary")
+    signature = inq.get("signature", "Nutanix サポート")
+    frontier_system = inq.get("frontier_system") or prompts.FRONTIER_SYSTEM
+    polish_system = (inq.get("polish_system") or prompts.POLISH_SYSTEM).replace("{signature}", signature)
+
+    def card(step: str, title: str, kind: str):
+        box = st.container(border=True)
+        box.markdown(f"**{step}　{title}**　{badge(kind)}", unsafe_allow_html=True)
+        return box
+
+    def plain(text: str) -> str:
+        return html.escape(text).replace("\n", "<br>")
+
+    def fill_s2(b, res: dict) -> None:
+        r2: CallResult = res["r2"]
+        m: pii.MaskResult = res["mask"]
+        if not r2.ok:
+            with b:
+                show_error(r2)
+            return
+        b.markdown(pii.highlight_tokens(m.masked), unsafe_allow_html=True)
+        b.caption(result_caption(r2) + "　※ 電話・メール・郵便番号・IP・シリアル番号・ケース番号は正規表現でも検出")
+        with b.expander("置き換えの対応表（アプリの中だけで持ち、どこにも送らない）"):
+            st.table([{"記号": k, "元の値": v} for k, v in m.mapping.items()])
+
+    def head_s3(b, res: dict) -> None:
+        b.markdown("**渡した文章**")
+        b.markdown(pii.highlight_tokens(res["mask"].masked), unsafe_allow_html=True)
+        b.markdown("**返事**")
+
+    def fill_s3(b, res: dict) -> None:
+        r3: CallResult = res["r3"]
+        if r3.ok:
+            b.markdown(pii.highlight_tokens(r3.text), unsafe_allow_html=True)
+            b.caption(result_caption(r3))
+        else:
+            with b:
+                show_error(r3)
+
+    def fill_s5(b, res: dict) -> None:
+        r5: CallResult = res["r5"]
+        if r5.ok:
+            b.markdown(plain(res.get("final", r5.text)), unsafe_allow_html=True)
+            b.caption(result_caption(r5))
+        else:
+            with b:
+                show_error(r5)
+
+    def summary_text(res: dict) -> str:
+        m: pii.MaskResult = res["mask"]
+        total = sum(res[k].seconds for k in ("r2", "r3", "r5") if k in res)
+        return (f"フロンティアに渡した個人情報：{len(res['leaks'])} 件 ／ 隠した個人情報：{len(m.mapping)} 件"
+                f" ／ 合計 {total:.1f} 秒")
+
+    summary = st.empty()
 
     if run:
+        # 手順ごとに、終わったものから画面に出していく
         text = st.session_state.inq_text
         c_local = client_for(inq["tenant"], inq["local_endpoint"])
         c_front = client_for(inq["tenant"], inq["frontier_endpoint"])
         res: dict = {"text": text}
+        st.session_state.pop("inq_result", None)
 
-        # 2. 個人情報を見つけて隠す（ローカル＋正規表現）
-        with st.spinner("STEP 2：ローカルモデルで個人情報を探しています…"):
+        b1 = card("STEP 1", "問い合わせ（原文）", "app")
+        p1 = b1.empty()
+        p1.markdown(plain(text), unsafe_allow_html=True)
+
+        b2 = card("STEP 2", "個人情報を隠す", "local")
+        with b2, st.spinner("ローカルモデルで個人情報を探しています…"):
             r2 = c_local.chat(inq["local_endpoint"],
-                        [{"role": "system", "content": pii.EXTRACT_SYSTEM}, {"role": "user", "content": text}],
-                        max_tokens=400, temperature=0)
+                              [{"role": "system", "content": pii.EXTRACT_SYSTEM}, {"role": "user", "content": text}],
+                              max_tokens=400, temperature=0)
         record(inq["tenant"], r2)
         res["r2"] = r2
         entities = pii.find_by_regex(text) + (pii.parse_llm_entities(r2.text, text) if r2.ok else [])
         m = pii.mask(text, entities)
         res["mask"] = m
         res["leaks"] = pii.leaks(m.masked, m.mapping)
-
-        # 3. フロンティアで解決策を考える（漏れがあれば送らない）
-        if not res["leaks"] and r2.ok:
-            with st.spinner("STEP 3：フロンティアモデルで対応を考えています…"):
-                r3 = c_front.chat(inq["frontier_endpoint"], [
-                    {"role": "system", "content": inq.get("frontier_system", "")},
-                    {"role": "user", "content": m.masked}], max_tokens=1200)
-            record(inq["tenant"], r3)
-            res["r3"] = r3
-            if r3.ok:
-                # 4. 記号を元に戻す（プログラム）
-                draft = r3.text
-                mm = re.search(r"【回答案】(.*)", draft, re.S)
-                res["draft_masked"] = (mm.group(1) if mm else draft).strip()
-                res["draft"] = pii.unmask(res["draft_masked"], m.mapping)
-                # 5. 回答文に整える（ローカル）
-                with st.spinner("STEP 5：ローカルモデルで回答文を整えています…"):
-                    r5 = c_local.chat(inq["local_endpoint"], [
-                        {"role": "system", "content": inq.get("polish_system", "")},
-                        {"role": "user", "content": res["draft"]}], max_tokens=1000)
-                record(inq["tenant"], r5)
-                res["r5"] = r5
-        st.session_state.inq_result = res
-
-    res = st.session_state.get("inq_result")
-    if res:
-        m: pii.MaskResult = res["mask"]
-        sent_pii = len(res["leaks"])
-        if "r3" in res:
-            st.success(f"フロンティアに渡した個人情報：{sent_pii} 件 ／ 隠した個人情報：{len(m.mapping)} 件")
-
-        def card(step: str, title: str, kind: str):
-            box = st.container(border=True)
-            box.markdown(f"**{step}　{title}**　{badge(kind)}", unsafe_allow_html=True)
-            return box
-
-        b = card("STEP 1", "問い合わせ（原文）", "app")
-        b.markdown(pii.highlight(res["text"], m.entities), unsafe_allow_html=True)
-
-        b = card("STEP 2", "個人情報を隠す", "local")
-        r2: CallResult = res["r2"]
-        if not r2.ok:
-            with b:
-                show_error(r2)
-        else:
-            b.markdown(pii.highlight_tokens(m.masked), unsafe_allow_html=True)
-            b.caption(result_caption(r2) + "　※ 電話・メール・郵便番号・IP・シリアル番号・ケース番号は正規表現でも検出")
-            with b.expander("置き換えの対応表（アプリの中だけで持ち、どこにも送らない）"):
-                st.table([{"記号": k, "元の値": v} for k, v in m.mapping.items()])
+        p1.markdown(pii.highlight(text, m.entities), unsafe_allow_html=True)
+        fill_s2(b2, res)
 
         if res["leaks"]:
             st.error(f"隠しきれていない個人情報があるため、フロンティアへの送信を止めました：{res['leaks']}")
-        elif "r3" in res:
-            r3: CallResult = res["r3"]
-            b = card("STEP 3", "解決策を考える（Geminiに渡した文章と返事）", "frontier")
-            b.markdown("**渡した文章**")
-            b.markdown(pii.highlight_tokens(m.masked), unsafe_allow_html=True)
-            b.markdown("**返事**")
+        elif r2.ok:
+            b3 = card("STEP 3", "解決策を考える（Geminiに渡した文章と返事）", "frontier")
+            head_s3(b3, res)
+            with b3, st.spinner("フロンティアモデルで対応を考えています…"):
+                r3 = c_front.chat(inq["frontier_endpoint"], [
+                    {"role": "system", "content": frontier_system},
+                    {"role": "user", "content": m.masked}], max_tokens=1200)
+            record(inq["tenant"], r3)
+            res["r3"] = r3
+            fill_s3(b3, res)
+
             if r3.ok:
-                b.markdown(pii.highlight_tokens(r3.text), unsafe_allow_html=True)
-                b.caption(result_caption(r3))
-            else:
-                with b:
-                    show_error(r3)
+                mm = re.search(r"【回答案】(.*)", r3.text, re.S)
+                res["draft_masked"] = (mm.group(1) if mm else r3.text).strip()
+                res["draft"] = pii.unmask(res["draft_masked"], m.mapping)
+                b4 = card("STEP 4", "記号を元に戻す", "program")
+                b4.markdown(pii.highlight(res["draft"], m.entities), unsafe_allow_html=True)
 
-            if "draft" in res:
-                b = card("STEP 4", "記号を元に戻す", "program")
-                b.markdown(pii.highlight(res["draft"], m.entities), unsafe_allow_html=True)
-
-            if "r5" in res:
-                r5: CallResult = res["r5"]
-                b = card("STEP 5", "回答文に整える", "local")
+                b5 = card("STEP 5", "回答文に整える", "local")
+                with b5, st.spinner("ローカルモデルで回答文を整えています…"):
+                    r5 = c_local.chat(inq["local_endpoint"], [
+                        {"role": "system", "content": polish_system},
+                        {"role": "user", "content": res["draft"]}], max_tokens=1000)
+                record(inq["tenant"], r5)
+                res["r5"] = r5
                 if r5.ok:
-                    b.markdown(r5.text)
-                    b.caption(result_caption(r5))
-                else:
-                    with b:
-                        show_error(r5)
+                    res["final"] = pii.clean_reply(r5.text, signature)
+                fill_s5(b5, res)
+
+        if "r3" in res:
+            summary.success(summary_text(res))
+        st.session_state.inq_result = res
+
+    elif st.session_state.get("inq_result"):
+        # 画面を操作したときは、前回の結果をそのまま描き直す
+        res = st.session_state.inq_result
+        m = res["mask"]
+        if "r3" in res:
+            summary.success(summary_text(res))
+        card("STEP 1", "問い合わせ（原文）", "app").markdown(
+            pii.highlight(res["text"], m.entities), unsafe_allow_html=True)
+        fill_s2(card("STEP 2", "個人情報を隠す", "local"), res)
+        if res["leaks"]:
+            st.error(f"隠しきれていない個人情報があるため、フロンティアへの送信を止めました：{res['leaks']}")
+        elif "r3" in res:
+            b3 = card("STEP 3", "解決策を考える（Geminiに渡した文章と返事）", "frontier")
+            head_s3(b3, res)
+            fill_s3(b3, res)
+            if "draft" in res:
+                card("STEP 4", "記号を元に戻す", "program").markdown(
+                    pii.highlight(res["draft"], m.entities), unsafe_allow_html=True)
+            if "r5" in res:
+                fill_s5(card("STEP 5", "回答文に整える", "local"), res)

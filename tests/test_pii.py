@@ -47,3 +47,14 @@ def test_mask_and_unmask_round_trip():
 
 def test_unmask_accepts_half_width_brackets():
     assert pii.unmask("[会社1] [氏名1]様", {"［会社1］": "株式会社A", "［氏名1］": "山田太郎"}) == "株式会社A 山田太郎様"
+
+
+def test_clean_reply_removes_placeholders_and_adds_signature():
+    text = ("株式会社A 山田様\n\nいつもありがとうございます。担当の［担当者名］でございます。\n"
+            "**ご確認ください**\n---\n# ［会社名］ テクニカルサポート担当 ［担当者名］")
+    out = pii.clean_reply(text, "Nutanix 松本")
+    assert "［担当者名］" not in out and "［会社名］" not in out
+    assert "---" not in out.split("――")[0] and "#" not in out and "**" not in out
+    assert out.endswith("Nutanix 松本")
+    assert "ご確認ください" in out
+    assert "いつもありがとうございます。担当のNutanix 松本でございます。" in out

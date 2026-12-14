@@ -3,10 +3,12 @@
 NAI につながらない場所で、画面の流れや上限（429）の出方を練習するためのもの。
 起動: uvicorn tools.mock_nai:app --port 8000
 アプリ側: NAI_BASE_URL=http://localhost:8000/v1 、KEY_TENANT_A=mock-a 、KEY_TENANT_B=mock-b
+遅い応答を試すとき: MOCK_DELAY=3 uvicorn ...（1回の呼び出しごとに3秒待つ）
 """
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 from collections import defaultdict
@@ -49,6 +51,7 @@ def chat(body: dict, authorization: str | None = Header(None)):
     k = KEYS.get(key)
     if not k:
         return _err(401, "invalid api key")
+    time.sleep(float(os.getenv("MOCK_DELAY", "0")))  # 遅い応答の練習用（秒）
     if body.get("model") not in k["models"]:
         return _err(403, f"model {body.get('model')} is not allowed for this key")
     now = time.time()
@@ -71,7 +74,7 @@ def chat(body: dict, authorization: str | None = Header(None)):
                 "【対応方針】\n- 契約内容と直近の請求明細を確認する\n- 必要な手続きをご案内する\n"
                 f"【回答案】\n{who}様\n\nお問い合わせいただきありがとうございます。"
                 "いただいた情報をもとに確認を進め、担当よりご連絡いたします。")
-    elif "メールに整えて" in system:
+    elif "整えて" in system:
         text = user.replace("ご連絡いたします。", "改めてご連絡いたします。何卒よろしくお願いいたします。")
     else:
         text = "（モック応答）" + user[:200] + "\n" + "春は桜、夏は海、秋は紅葉、冬は雪。" * 4
