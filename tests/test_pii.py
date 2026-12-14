@@ -3,40 +3,47 @@ from samples import SAMPLES
 
 
 def test_regex_finds_fixed_patterns():
-    ents = pii.find_by_regex(SAMPLES["請求額が先月と違う"])
-    found = {(e.kind, e.value) for e in ents}
-    assert ("phone", "090-1234-5678") in found
-    assert ("email", "taro.yamada@example.com") in found
-    assert ("number", "A1234567") in found
+    found = {(e.kind, e.value) for e in pii.find_by_regex(SAMPLES["ハードウェア障害（部品交換）"])}
+    assert ("phone", "080-1111-2222") in found
+    assert ("email", "k.tanaka@minato-ss.example.co.jp") in found
+    assert ("serial", "22SM6B450123") in found
+    assert ("number", "00123456") in found
+
+
+def test_ip_addresses():
+    found = {(e.kind, e.value) for e in pii.find_by_regex(SAMPLES["リモート接続の支援"])}
+    assert ("ip", "192.168.10.25") in found
+    assert ("ip", "192.168.10.30") in found
+    assert ("phone", "090-3333-4444") in found
 
 
 def test_postal_not_taken_from_phone():
-    ents = pii.find_by_regex("電話は090-1234-5678、〒530-0001です")
-    kinds = [(e.kind, e.value) for e in ents]
+    kinds = [(e.kind, e.value) for e in pii.find_by_regex("電話は090-1234-5678、〒530-0001です")]
     assert ("phone", "090-1234-5678") in kinds
     assert ("postal", "〒530-0001") in kinds
     assert len(kinds) == 2
 
 
 def test_llm_output_ignores_strings_not_in_text():
-    text = "山田太郎です。"
-    out = '前置き {"names": ["山田太郎", "田中一郎"], "addresses": []} 後書き'
+    text = "株式会社ひかり物流の中村美咲です。"
+    out = '前置き {"names": ["中村美咲", "田中一郎"], "companies": ["株式会社ひかり物流"], "addresses": []} 後書き'
     ents = pii.parse_llm_entities(out, text)
-    assert [e.value for e in ents] == ["山田太郎"]
+    assert [(e.kind, e.value) for e in ents] == [("name", "中村美咲"), ("company", "株式会社ひかり物流")]
 
 
 def test_mask_and_unmask_round_trip():
-    text = SAMPLES["引っ越しで回線を移したい"]
+    text = SAMPLES["ハードウェア障害（部品交換）"]
     ents = pii.find_by_regex(text) + [
-        pii.Entity("name", "佐藤花子"),
-        pii.Entity("address", "大阪市北区梅田1-2-3 グランドハイツ501号室"),
-        pii.Entity("address", "神戸市中央区三宮町4-5-6"),
+        pii.Entity("name", "田中健一"),
+        pii.Entity("company", "株式会社みなと製作所"),
+        pii.Entity("address", "大阪市中央区本町2-3-4 本町ビル8階"),
     ]
     m = pii.mask(text, ents)
     assert pii.leaks(m.masked, m.mapping) == []
-    assert "［氏名1］" in m.masked and "［住所1］" in m.masked and "［住所2］" in m.masked
+    for tok in ("［氏名1］", "［会社1］", "［住所1］", "［シリアル1］", "［番号1］", "［電話1］", "［メール1］"):
+        assert tok in m.masked
     assert pii.unmask(m.masked, m.mapping) == text
 
 
 def test_unmask_accepts_half_width_brackets():
-    assert pii.unmask("[氏名1]様", {"［氏名1］": "山田太郎"}) == "山田太郎様"
+    assert pii.unmask("[会社1] [氏名1]様", {"［会社1］": "株式会社A", "［氏名1］": "山田太郎"}) == "株式会社A 山田太郎様"

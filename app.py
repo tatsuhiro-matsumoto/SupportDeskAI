@@ -131,7 +131,7 @@ with tab1:
                     st.caption(m["caption"])
 
         with st.form(f"t1_form_{tenant_id}", clear_on_submit=True):
-            q = st.text_area("メッセージ", height=80, placeholder="例：光回線の速度が遅いときに確認することは？")
+            q = st.text_area("メッセージ", height=80, placeholder="例：AHVでVMのスナップショットを取る手順は？")
             sent = st.form_submit_button("送信", type="primary")
         if sent and q.strip():
             st.session_state[hist_key].append({"role": "user", "content": q})
@@ -251,7 +251,7 @@ with tab2:
                 show_error(r2)
         else:
             b.markdown(pii.highlight_tokens(m.masked), unsafe_allow_html=True)
-            b.caption(result_caption(r2) + "　※ 電話・メール・郵便番号・番号は正規表現でも検出")
+            b.caption(result_caption(r2) + "　※ 電話・メール・郵便番号・IP・シリアル番号・ケース番号は正規表現でも検出")
             with b.expander("置き換えの対応表（アプリの中だけで持ち、どこにも送らない）"):
                 st.table([{"記号": k, "元の値": v} for k, v in m.mapping.items()])
 

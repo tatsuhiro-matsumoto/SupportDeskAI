@@ -1,7 +1,7 @@
 """個人情報の検出・マスク・復元。
 
-- 電話番号・メール・郵便番号・お客さま番号などの「形が決まっているもの」は正規表現で必ず拾う
-- 名前・住所はローカルLLMに抜き出させる（文中にない文字列は捨てる）
+- 電話番号・メール・郵便番号・IPアドレス・シリアル番号・ケース番号などの「形が決まっているもの」は正規表現で必ず拾う
+- 名前・会社名・住所はローカルLLMに抜き出させる（文中にない文字列は捨てる）
 - 置き換えの対応表はアプリの中だけで持ち、NAIにもフロンティアにも送らない
 """
 from __future__ import annotations
@@ -14,29 +14,36 @@ from dataclasses import dataclass, field
 # 種類ごとの表示名（記号に使う）と色
 KINDS = {
     "name": ("氏名", "#ffd6d6"),
+    "company": ("会社", "#fde2f3"),
     "address": ("住所", "#ffe8c2"),
     "phone": ("電話", "#d6ecff"),
     "email": ("メール", "#e2d9ff"),
     "postal": ("郵便番号", "#d8f5e1"),
+    "ip": ("IP", "#dff3f8"),
+    "serial": ("シリアル", "#eeeeee"),
     "number": ("番号", "#f0f0f0"),
 }
 
 PATTERNS: list[tuple[str, re.Pattern]] = [
     ("email", re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")),
     ("phone", re.compile(r"(?<![\d-])0\d{1,4}[-‐−ー]\d{1,4}[-‐−ー]\d{3,4}(?![\d-])|(?<!\d)0[789]0\d{8}(?!\d)")),
+    ("ip", re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")),
+    ("serial", re.compile(r"(?<=シリアル番号)[\s:：は]*[A-Za-z0-9]{8,}|(?<=S/N)[\s:：]*[A-Za-z0-9]{8,}")),
     ("postal", re.compile(r"〒\s?\d{3}[-‐−ー]\d{4}|(?<![\d-])\d{3}[-‐−ー]\d{4}(?![\d-])")),
     ("number", re.compile(r"(?<=お客さま番号)[\s:：は]*[A-Za-z0-9][A-Za-z0-9-]{4,}"
                           r"|(?<=契約番号)[\s:：は]*[A-Za-z0-9][A-Za-z0-9-]{4,}"
-                          r"|(?<=会員番号)[\s:：は]*[A-Za-z0-9][A-Za-z0-9-]{4,}")),
+                          r"|(?<=会員番号)[\s:：は]*[A-Za-z0-9][A-Za-z0-9-]{4,}"
+                          r"|(?<=ケース番号)[\s:：は]*[A-Za-z0-9][A-Za-z0-9-]{4,}")),
 ]
 
-TOKEN_RE = re.compile(r"[［\[](氏名|住所|電話|メール|郵便番号|番号)(\d+)[］\]]")
+TOKEN_RE = re.compile(r"[［\[](氏名|会社|住所|電話|メール|郵便番号|IP|シリアル|番号)(\d+)[］\]]")
 
 EXTRACT_SYSTEM = (
-    "あなたは個人情報を検出するツールです。入力された文章から、人の名前（氏名）と住所だけを抜き出してください。"
-    "出力はJSONだけにしてください。形式: {\"names\": [\"...\"], \"addresses\": [\"...\"]}。"
+    "あなたは個人情報を検出するツールです。入力された文章から、人の名前（氏名）、会社名・組織名、住所だけを抜き出してください。"
+    "出力はJSONだけにしてください。形式: {\"names\": [\"...\"], \"companies\": [\"...\"], \"addresses\": [\"...\"]}。"
+    "会社名は「株式会社」などを含めて書かれているとおりに抜き出してください。"
     "文章に書かれている文字列をそのまま抜き出し、言い換えや補足はしないでください。"
-    "電話番号・メールアドレス・郵便番号は含めないでください。該当がなければ空の配列にしてください。"
+    "電話番号・メールアドレス・郵便番号・IPアドレス・番号類は含めないでください。該当がなければ空の配列にしてください。"
 )
 
 
@@ -77,7 +84,7 @@ def parse_llm_entities(llm_output: str, text: str) -> list[Entity]:
     except json.JSONDecodeError:
         return []
     out: list[Entity] = []
-    for key, kind in (("names", "name"), ("addresses", "address")):
+    for key, kind in (("names", "name"), ("companies", "company"), ("addresses", "address")):
         for v in data.get(key, []) or []:
             v = str(v).strip()
             if len(v) >= 2 and v in text:

@@ -22,8 +22,9 @@ KEYS = {
 }
 USED: dict[str, list[tuple[float, int]]] = defaultdict(list)
 
-NAME_RE = re.compile(r"(?:私（|父の|いる|^|\n|。)([一-龥]{2}[一-龥]{1,3})(?:と申します|です|の名義|）)")
-ADDR_RE = re.compile(r"[一-龥]{2,3}[都道府県市][一-龥]{1,4}?[区市町村][一-龥]+?\d+-\d+-\d+(?:\s\S+?\d+号室)?")
+NAME_RE = re.compile(r"(?:の|^|\n|。)([一-龥]{2}[一-龥ぁ-ん]{1,3})(?:と申します|です)")
+COMPANY_RE = re.compile(r"株式会社[^\s　のが、。]+|[^\s　、。]+?株式会社")
+ADDR_RE = re.compile(r"[一-龥]{2,3}[都道府県市][一-龥]{1,4}?[区市町村][一-龥]+?\d+-\d+-\d+(?:\s\S+?\d+(?:号室|階))?")
 
 
 def _key(auth: str | None) -> str:
@@ -62,14 +63,14 @@ def chat(body: dict, authorization: str | None = Header(None)):
     if "個人情報を検出" in system:
         names = sorted({m.group(1) for m in NAME_RE.finditer(user)})
         addrs = sorted({m.group(0) for m in ADDR_RE.finditer(user)})
-        text = json.dumps({"names": names, "addresses": addrs}, ensure_ascii=False)
-    elif "カスタマーサポート" in system:
-        who = re.search(r"［氏名\d+］", user)
-        who = who.group(0) if who else "お客さま"
+        comps = sorted({m.group(0) for m in COMPANY_RE.finditer(user)})
+        text = json.dumps({"names": names, "companies": comps, "addresses": addrs}, ensure_ascii=False)
+    elif "サポート担当" in system:
+        who = " ".join(re.findall(r"［(?:会社|氏名)\d+］", user)[:2]) or "お客さま"
         text = ("【状況の整理】\nお問い合わせの内容を確認しました（モック応答）。\n"
                 "【対応方針】\n- 契約内容と直近の請求明細を確認する\n- 必要な手続きをご案内する\n"
                 f"【回答案】\n{who}様\n\nお問い合わせいただきありがとうございます。"
-                "ご契約内容を確認のうえ、担当よりご連絡いたします。")
+                "いただいた情報をもとに確認を進め、担当よりご連絡いたします。")
     elif "メールに整えて" in system:
         text = user.replace("ご連絡いたします。", "改めてご連絡いたします。何卒よろしくお願いいたします。")
     else:
