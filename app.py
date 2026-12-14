@@ -39,9 +39,13 @@ BASE_URL = os.getenv("NAI_BASE_URL") or NAI["base_url"]
 TENANTS: dict = CFG["tenants"]
 
 
-def client_for(tenant_id: str) -> NAIClient:
+def client_for(tenant_id: str, endpoint: str | None = None) -> NAIClient:
+    """テナントの接続先。エンドポイントに base_url / api_key_env があれば、そちらを優先する。"""
     t = TENANTS[tenant_id]
-    return NAIClient(BASE_URL, os.getenv(t["api_key_env"], ""),
+    ep = next((e for e in t["endpoints"] if e["name"] == endpoint), {}) if endpoint else {}
+    base_url = ep.get("base_url") or BASE_URL
+    key = os.getenv(ep.get("api_key_env") or t["api_key_env"], "")
+    return NAIClient(base_url, key,
                      verify_tls=NAI.get("verify_tls", True), timeout_sec=NAI.get("timeout_sec", 60))
 
 
@@ -109,7 +113,8 @@ with tab1:
                         + (" ✅" if os.getenv(t["api_key_env"]) else " ⚠️ 未設定"))
             st.markdown("**使えるエンドポイント**")
             for ep in t["endpoints"]:
-                st.markdown(f"- `{ep['name']}` — {ep.get('label', '')}")
+                where = f"（接続先：{ep['base_url']}）" if ep.get("base_url") else ""
+                st.markdown(f"- `{ep['name']}` — {ep.get('label', '')}{where}")
             meter(tenant_id)
         if st.button("NAIに「使えるモデル」を問い合わせる", key="t1_models"):
             models, err = client_for(tenant_id).list_models()
@@ -137,7 +142,7 @@ with tab1:
             st.session_state[hist_key].append({"role": "user", "content": q})
             msgs = [{"role": m["role"], "content": m["content"]} for m in st.session_state[hist_key]]
             with st.spinner(f"{model} に問い合わせ中…"):
-                r = client_for(tenant_id).chat(model, msgs, max_tokens=600)
+                r = client_for(tenant_id, model).chat(model, msgs, max_tokens=600)
             record(tenant_id, r)
             if r.ok:
                 st.session_state[hist_key].append(
@@ -159,7 +164,7 @@ with tab1:
                 rows = []
                 prog = st.progress(0.0)
                 for i in range(int(n)):
-                    r = client_for(tenant_id).chat(
+                    r = client_for(tenant_id, model).chat(
                         model, [{"role": "user", "content": "日本の四季について200字程度で説明してください。"}],
                         max_tokens=300)
                     record(tenant_id, r)
@@ -191,12 +196,13 @@ with tab2:
 
     if run:
         text = st.session_state.inq_text
-        c = client_for(inq["tenant"])
+        c_local = client_for(inq["tenant"], inq["local_endpoint"])
+        c_front = client_for(inq["tenant"], inq["frontier_endpoint"])
         res: dict = {"text": text}
 
         # 2. 個人情報を見つけて隠す（ローカル＋正規表現）
         with st.spinner("STEP 2：ローカルモデルで個人情報を探しています…"):
-            r2 = c.chat(inq["local_endpoint"],
+            r2 = c_local.chat(inq["local_endpoint"],
                         [{"role": "system", "content": pii.EXTRACT_SYSTEM}, {"role": "user", "content": text}],
                         max_tokens=400, temperature=0)
         record(inq["tenant"], r2)
@@ -209,7 +215,7 @@ with tab2:
         # 3. フロンティアで解決策を考える（漏れがあれば送らない）
         if not res["leaks"] and r2.ok:
             with st.spinner("STEP 3：フロンティアモデルで対応を考えています…"):
-                r3 = c.chat(inq["frontier_endpoint"], [
+                r3 = c_front.chat(inq["frontier_endpoint"], [
                     {"role": "system", "content": inq.get("frontier_system", "")},
                     {"role": "user", "content": m.masked}], max_tokens=1200)
             record(inq["tenant"], r3)
@@ -222,7 +228,7 @@ with tab2:
                 res["draft"] = pii.unmask(res["draft_masked"], m.mapping)
                 # 5. 回答文に整える（ローカル）
                 with st.spinner("STEP 5：ローカルモデルで回答文を整えています…"):
-                    r5 = c.chat(inq["local_endpoint"], [
+                    r5 = c_local.chat(inq["local_endpoint"], [
                         {"role": "system", "content": inq.get("polish_system", "")},
                         {"role": "user", "content": res["draft"]}], max_tokens=1000)
                 record(inq["tenant"], r5)

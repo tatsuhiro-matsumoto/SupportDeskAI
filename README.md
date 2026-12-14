@@ -35,7 +35,9 @@ tests/test_pii.py     マスク処理のテスト
 
 名前は config.yaml で変えられます。`endpoints[].name` が API で指定するモデル名です。
 
-> NAI の OpenAI 互換 API の URL と、モデル名にエンドポイント名を指定する形は、使う前に NAI の画面（統合エンドポイントの詳細）で確認してください。
+NAI の OpenAI 互換 API の URL は `https://<NAI>/enterpriseai/v1` の形です。モデル名には統合エンドポイント名（またはモデル名）を指定します。
+
+エンドポイントごとに別の NAI につなぐこともできます（例：ローカル役は共有 NAI、Gemini は自分の NAI）。config.yaml のそのエンドポイントに `base_url` と `api_key_env` を書き、`.env` にそのキーを書きます。
 
 ## Ubuntu VM での動かし方
 

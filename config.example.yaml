@@ -3,7 +3,7 @@
 
 nai:
   # NAI の OpenAI 互換 API の URL（統合エンドポイントの画面にある URL の /chat/completions より前）
-  base_url: "https://nai.example.local/api/v1"
+  base_url: "https://nai.example.local/enterpriseai/v1"
   verify_tls: false      # 検証環境の自己署名証明書なら false
   timeout_sec: 90
 
@@ -18,6 +18,9 @@ tenants:
         label: "ローカルモデル"
       - name: "uep-a-frontier"
         label: "フロンティア（Gemini）"
+        # このエンドポイントだけ別の NAI につなぐときは、接続先とキーの変数名を書く
+        # base_url: "https://other-nai.example.local/enterpriseai/v1"
+        # api_key_env: "KEY_GEMINI"
   tenant-b:
     display_name: "テナントB社"
     plan: "B 専用クラスタ"
