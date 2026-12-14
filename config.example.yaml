@@ -1,0 +1,44 @@
+# Support Desk AI の設定例。config.yaml にコピーして書き換えてください（config.yaml は Git に上げません）。
+# APIキーの値はここには書かず、.env に書きます。
+
+nai:
+  # NAI の OpenAI 互換 API の URL（統合エンドポイントの画面にある URL の /chat/completions より前）
+  base_url: "https://nai.example.local/api/v1"
+  verify_tls: false      # 検証環境の自己署名証明書なら false
+  timeout_sec: 90
+
+tenants:
+  tenant-a:
+    display_name: "テナントA社"
+    plan: "A 推論API（共有）"
+    api_key_env: "KEY_TENANT_A"        # .env の変数名
+    token_limit_per_min: 2000          # NAI で設定した上限（画面のメーター用）
+    endpoints:                         # name = API で指定するモデル名（NAI の統合エンドポイント名）
+      - name: "uep-a-local"
+        label: "ローカルモデル"
+      - name: "uep-a-frontier"
+        label: "フロンティア（Gemini）"
+  tenant-b:
+    display_name: "テナントB社"
+    plan: "B 専用クラスタ"
+    api_key_env: "KEY_TENANT_B"
+    token_limit_per_min: 200
+    endpoints:
+      - name: "uep-b-chat"
+        label: "B社専用チャット"
+
+# ② Inquiry（問い合わせ対応）の設定
+inquiry:
+  tenant: "tenant-a"
+  local_endpoint: "uep-a-local"
+  frontier_endpoint: "uep-a-frontier"
+  frontier_system: |
+    あなたは通信サービス会社のカスタマーサポート担当です。
+    文中の［氏名1］［電話1］などの記号は、個人情報を伏せたものです。記号はそのまま残し、中身を推測して埋めないでください。
+    次の3つの見出しで答えてください。
+    【状況の整理】お客さまの困りごとを2〜3行で
+    【対応方針】確認すること・手続きを箇条書きで
+    【回答案】お客さまにお送りする文面（宛名は［氏名1］様のように記号を使う）
+  polish_system: |
+    次の回答案を、お客さまにお送りする丁寧な日本語のメールに整えてください。
+    内容や事実は変えず、新しい情報や個人情報を足さないでください。本文だけを出力してください。

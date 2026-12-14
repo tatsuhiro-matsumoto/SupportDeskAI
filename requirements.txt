@@ -1,0 +1,5 @@
+streamlit>=1.40
+openai>=1.40
+httpx
+pyyaml
+python-dotenv
