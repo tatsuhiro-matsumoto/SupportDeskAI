@@ -34,7 +34,21 @@ class NAIClient:
         )
 
     def chat(self, model: str, messages: list[dict], max_tokens: int | None = None,
-             temperature: float = 0.2) -> CallResult:
+             temperature: float = 0.2, retries: int = 2) -> CallResult:
+        """呼び出し。502/503/504 など相手側の一時的なエラーは、少し待って retries 回までやり直す。
+        429（上限）はデモで見せるため、やり直さない。"""
+        start = time.perf_counter()
+        r = self._chat_once(model, messages, max_tokens, temperature)
+        for i in range(retries):
+            if r.ok or r.status not in (500, 502, 503, 504):
+                break
+            time.sleep(2 * (i + 1))
+            r = self._chat_once(model, messages, max_tokens, temperature)
+        r.seconds = time.perf_counter() - start
+        return r
+
+    def _chat_once(self, model: str, messages: list[dict], max_tokens: int | None,
+                   temperature: float) -> CallResult:
         start = time.perf_counter()
         try:
             kwargs = {"model": model, "messages": messages, "temperature": temperature}
